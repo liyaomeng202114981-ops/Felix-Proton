@@ -1,0 +1,389 @@
+--- a/dlls/winex11.drv/x11drv.h
++++ b/dlls/winex11.drv/x11drv.h
+@@ -40,6 +40,7 @@
+ 
+ #undef Status  /* avoid conflict with wintrnl.h */
+ typedef int Status;
++#include <X11/extensions/sync.h>
+ 
+ #define BOOL X_BOOL
+ #define BYTE X_BYTE
+@@ -551,6 +552,8 @@
+     XATOM__NET_WM_STATE_MAXIMIZED_VERT,
+     XATOM__NET_WM_STATE_SKIP_PAGER,
+     XATOM__NET_WM_STATE_SKIP_TASKBAR,
++    XATOM__NET_WM_SYNC_REQUEST,
++    XATOM__NET_WM_SYNC_REQUEST_COUNTER,
+     XATOM__NET_WM_USER_TIME,
+     XATOM__NET_WM_USER_TIME_WINDOW,
+     XATOM__NET_WM_WINDOW_OPACITY,
+@@ -728,10 +731,19 @@
+     unsigned long configure_serial;    /* serial of last pending configure request */
+     unsigned long net_wm_icon_serial;  /* serial of last pending _NET_WM_ICON request */
+     unsigned long state_locks;         /* X11 state requests lock while updating win32 state */
++
++    XSyncCounter  sync_counter;        /* _NET_WM_SYNC_REQUEST counter for this window */
++    unsigned long sync_value;          /* counter value requested by the window manager */
++    DWORD         sync_time;           /* tick count of the pending sync request */
++    UINT          sync_pending : 1;    /* sync request waiting for an acknowledgement */
++    int           sync_xw, sync_xh;    /* X geometry at the last acknowledged sync request */
+ };
+ 
+ extern struct x11drv_win_data *get_win_data( HWND hwnd );
+ extern void release_win_data( struct x11drv_win_data *data );
++extern void add_sync_window( HWND hwnd );
++extern void ack_sync_windows(void);
++extern void sync_request_now( HWND hwnd );
+ extern void set_window_parent( struct x11drv_win_data *data, Window parent );
+ extern Window X11DRV_get_whole_window( HWND hwnd );
+ extern Window get_dummy_parent(void);
+--- a/dlls/winex11.drv/x11drv_main.c
++++ b/dlls/winex11.drv/x11drv_main.c
+@@ -162,6 +162,8 @@
+     "_NET_WM_STATE_MAXIMIZED_VERT",
+     "_NET_WM_STATE_SKIP_PAGER",
+     "_NET_WM_STATE_SKIP_TASKBAR",
++    "_NET_WM_SYNC_REQUEST",
++    "_NET_WM_SYNC_REQUEST_COUNTER",
+     "_NET_WM_USER_TIME",
+     "_NET_WM_USER_TIME_WINDOW",
+     "_NET_WM_WINDOW_OPACITY",
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -1282,26 +1282,70 @@
+ }
+ 
+ 
++/**********************************************************************
++ *              have_sync_extension
++ *
++ * Check whether the X server supports the SYNC extension, used for the
++ * EWMH _NET_WM_SYNC_REQUEST protocol.
++ */
++static BOOL have_sync_extension( Display *display )
++{
++    static Display *cached_display;
++    static BOOL cached_result;
++    int event_base, error_base;
++
++    if (display != cached_display)
++    {
++        cached_result = XSyncQueryExtension( display, &event_base, &error_base );
++        cached_display = display;
++    }
++    return cached_result;
++}
++
++
+ /***********************************************************************
+  *              set_initial_wm_hints
+  *
+  * Set the window manager hints that don't change over the lifetime of a window.
+  */
+-static void set_initial_wm_hints( Display *display, Window window )
++static void set_initial_wm_hints( struct x11drv_win_data *data )
+ {
++    Display *display = data->display;
++    Window window = data->whole_window;
+     long i;
+-    Atom protocols[3];
++    Atom protocols[4];
+     Atom dndVersion = WINE_XDND_VERSION;
+     XClassHint *class_hints;
++    BOOL sync = have_sync_extension( display );
++    XSyncValue initial;
++
++    XSyncIntToValue( &initial, 0 );
+ 
+     /* wm protocols */
+     i = 0;
+     protocols[i++] = x11drv_atom(WM_DELETE_WINDOW);
+     protocols[i++] = x11drv_atom(_NET_WM_PING);
+     if (use_take_focus) protocols[i++] = x11drv_atom(WM_TAKE_FOCUS);
++    if (sync) protocols[i++] = x11drv_atom(_NET_WM_SYNC_REQUEST);
+     XChangeProperty( display, window, x11drv_atom(WM_PROTOCOLS),
+                      XA_ATOM, 32, PropModeReplace, (unsigned char *)protocols, i );
+ 
++    /* create the counter used by the window manager to wait for our repaints */
++    if (sync && (data->sync_counter = XSyncCreateCounter( display, initial )))
++    {
++        Window root_ret;
++        int gx, gy;
++        unsigned int gw, gh, gbw, gdepth;
++
++        XChangeProperty( display, window, x11drv_atom(_NET_WM_SYNC_REQUEST_COUNTER),
++                         XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&data->sync_counter, 1 );
++        if (XGetGeometry( display, window, &root_ret, &gx, &gy, &gw, &gh, &gbw, &gdepth ))
++        {
++            data->sync_xw = gw;
++            data->sync_xh = gh;
++        }
++    }
++
+     /* class hints */
+     if ((class_hints = XAllocClassHint()))
+     {
+@@ -2994,7 +3038,7 @@
+     data->desired_state.rect = data->current_state.rect;
+ 
+     x11drv_xinput2_enable( data->display, data->whole_window );
+-    set_initial_wm_hints( data->display, data->whole_window );
++    set_initial_wm_hints( data );
+     set_wm_hints( data );
+ 
+     XSaveContext( data->display, data->whole_window, winContext, (char *)data->hwnd );
+@@ -3041,6 +3085,12 @@
+         if (!already_destroyed) detach_client_window( data, data->client_window );
+         else if (data->client_window) client_window_events_disable( data, data->client_window );
+         XDeleteContext( data->display, data->whole_window, winContext );
++        if (data->sync_counter)
++        {
++            XSyncDestroyCounter( data->display, data->sync_counter );
++            data->sync_counter = 0;
++            data->sync_pending = 0;
++        }
+         if (!already_destroyed)
+         {
+             XSync( gdi_display, False ); /* make sure XReparentWindow requests have completed before destroying whole_window */
+@@ -3229,7 +3279,7 @@
+     data->whole_window = win;
+     window_set_managed( data, TRUE );
+     NtUserSetProp( data->hwnd, whole_window_prop, (HANDLE)win );
+-    set_initial_wm_hints( display, win );
++    set_initial_wm_hints( data );
+     if (is_desktop_fullscreen()) window_set_net_wm_state( data, (1 << NET_WM_STATE_FULLSCREEN) );
+     release_win_data( data );
+     if (thread_data->clip_window) XReparentWindow( display, thread_data->clip_window, win, 0, 0 );
+@@ -3384,6 +3434,198 @@
+     if (data) pthread_mutex_unlock( &win_data_mutex );
+ }
+ 
++/**********************************************************************
++ *		sync_try_ack
++ *
++ * Acknowledge a pending _NET_WM_SYNC_REQUEST once the server-side resize is
++ * visible. The strips exposed by the resize are filled with the colour of the
++ * neighbouring edge before the acknowledgement, so the window manager never
++ * presents undefined (black) pixels. Acknowledging before the application has
++ * repainted keeps interactive resizing responsive.
++ */
++static int sync_ignore_error( Display *display, XErrorEvent *event )
++{
++    return 0;
++}
++
++static unsigned long last_sync_pixel = 0xffffffff;
++
++/* Read one pixel next to the given point. The window may be in the middle of a
++ * resize (or already unmapped), in which case XGetImage raises BadMatch and the
++ * default handler would abort the process, so the call is done with a swallowing
++ * error handler and falls back to the last colour that could be read. */
++static unsigned long sync_edge_pixel( Display *display, Window win, int x, int y )
++{
++    XImage *image;
++    unsigned long pixel = last_sync_pixel;
++    XErrorHandler old = XSetErrorHandler( sync_ignore_error );
++
++    if ((image = XGetImage( display, win, x, y, 1, 1, AllPlanes, ZPixmap )))
++    {
++        pixel = XGetPixel( image, 0, 0 ) | 0xff000000;
++        XDestroyImage( image );
++        last_sync_pixel = pixel;
++    }
++    XSync( display, False );
++    XSetErrorHandler( old );
++    return pixel;
++}
++
++/* Fill the area exposed by a resize with the colour of the neighbouring edge. */
++static void fill_sync_gap( Display *display, Window win, int old_w, int old_h, int new_w, int new_h )
++{
++    GC gc;
++    unsigned long pixel;
++    XErrorHandler old;
++
++    if (!win || old_w <= 0 || old_h <= 0) return;
++    if (new_w <= old_w && new_h <= old_h) return;
++    if (!(gc = XCreateGC( display, win, 0, NULL ))) return;
++    old = XSetErrorHandler( sync_ignore_error );
++
++    if (new_w > old_w)
++    {
++        pixel = sync_edge_pixel( display, win, old_w - 3, old_h / 2 );
++        XSetForeground( display, gc, pixel );
++        XFillRectangle( display, win, gc, old_w, 0, new_w - old_w, new_h );
++    }
++    if (new_h > old_h)
++    {
++        pixel = sync_edge_pixel( display, win, old_w / 2, old_h - 3 );
++        XSetForeground( display, gc, pixel );
++        XFillRectangle( display, win, gc, 0, old_h, new_w, new_h - old_h );
++    }
++    XSync( display, False );
++    XFreeGC( display, gc );
++    XSetErrorHandler( old );
++}
++
++static BOOL sync_try_ack( HWND hwnd )
++{
++    struct x11drv_win_data *data;
++    Display *display;
++    XSyncCounter counter;
++    unsigned long value;
++    int last_w, last_h;
++    Window win, root;
++    int x, y;
++    unsigned int w, h, border, depth;
++
++    if (!(data = get_win_data( hwnd ))) return TRUE;
++    if (!data->sync_pending || !data->sync_counter)
++    {
++        release_win_data( data );
++        return TRUE;
++    }
++    display = data->display;
++    win     = data->whole_window;
++    counter = data->sync_counter;
++    value   = data->sync_value;
++    last_w  = data->sync_xw;
++    last_h  = data->sync_xh;
++    release_win_data( data );
++
++    if (!win || !display) return TRUE;
++    if (!XGetGeometry( display, win, &root, &x, &y, &w, &h, &border, &depth )) return FALSE;
++
++    /* wait for the ConfigureNotify that updates the server-side size */
++    if (last_w > 0 && (int)w == last_w && (int)h == last_h) return FALSE;
++
++    if (last_w > 0 && ((int)w > last_w || (int)h > last_h))
++        fill_sync_gap( display, win, last_w, last_h, (int)w, (int)h );
++
++    {
++        XSyncValue counter_value;
++
++        XSyncIntsToValue( &counter_value, (unsigned int)value,
++                          (unsigned int)((ULONGLONG)value >> 32) );
++        XSyncSetCounter( display, counter, counter_value );
++        XFlush( display );
++    }
++    if ((data = get_win_data( hwnd )))
++    {
++        data->sync_pending = 0;
++        data->sync_xw = w;
++        data->sync_xh = h;
++        release_win_data( data );
++    }
++    return TRUE;
++}
++
++void sync_request_now( HWND hwnd )
++{
++    sync_try_ack( hwnd );
++}
++
++/**********************************************************************
++ *		add_sync_window
++ *
++ * Remember that a window has a pending _NET_WM_SYNC_REQUEST, so that the
++ * counter can be updated once the resize is visible or a timeout expires.
++ */
++#define MAX_SYNC_WINDOWS 32
++static HWND sync_windows[MAX_SYNC_WINDOWS];
++static int sync_window_count;
++
++void add_sync_window( HWND hwnd )
++{
++    int i;
++
++    for (i = 0; i < sync_window_count; i++) if (sync_windows[i] == hwnd) return;
++    if (sync_window_count < MAX_SYNC_WINDOWS) sync_windows[sync_window_count++] = hwnd;
++}
++
++void ack_sync_windows(void)
++{
++    int i = 0;
++
++    while (i < sync_window_count)
++    {
++        HWND hwnd = sync_windows[i];
++        BOOL done = sync_try_ack( hwnd );
++
++        if (!done)
++        {
++            struct x11drv_win_data *data;
++            Display *display = NULL;
++            XSyncCounter counter = 0;
++            unsigned long value = 0;
++            BOOL expired = FALSE;
++
++            if ((data = get_win_data( hwnd )))
++            {
++                if (data->sync_pending && (DWORD)(NtGetTickCount() - data->sync_time) > 30)
++                {
++                    display = data->display;
++                    counter = data->sync_counter;
++                    value = data->sync_value;
++                    expired = (counter != 0);
++                }
++                release_win_data( data );
++            }
++            else done = TRUE;
++
++            if (expired)
++            {
++                XSyncValue counter_value;
++
++                XSyncIntsToValue( &counter_value, (unsigned int)value,
++                                  (unsigned int)((ULONGLONG)value >> 32) );
++                XSyncSetCounter( display, counter, counter_value );
++                XFlush( display );
++                if ((data = get_win_data( hwnd )))
++                {
++                    data->sync_pending = 0;
++                    release_win_data( data );
++                }
++                done = TRUE;
++            }
++        }
++        if (done) sync_windows[i] = sync_windows[--sync_window_count];
++        else i++;
++    }
++}
++
+ /* update the whole window parent host window, must be called from the window's owner thread */
+ void set_window_parent( struct x11drv_win_data *data, Window parent )
+ {
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -571,6 +571,7 @@
+ 
+     if (mask != QS_ALLINPUT || check_fd_events( ConnectionNumber( data->display ), POLLIN )) return FALSE;
+     XFlush( data->display ); /* all events have been processed, flush any pending request */
++    ack_sync_windows();
+     return TRUE;
+ }
+ 
+@@ -727,6 +728,23 @@
+ 
+     if (!protocol) return;
+ 
++    if (protocol == x11drv_atom(_NET_WM_SYNC_REQUEST))
++    {
++        struct x11drv_win_data *data;
++
++        if ((data = get_win_data( hwnd )))
++        {
++            data->sync_value = (unsigned long)event->data.l[2] |
++                               ((unsigned long)event->data.l[3] << 32);
++            data->sync_time = NtGetTickCount();
++            data->sync_pending = 1;
++            release_win_data( data );
++            add_sync_window( hwnd );
++            sync_request_now( hwnd );
++        }
++        return;
++    }
++
+     if (protocol == x11drv_atom(WM_DELETE_WINDOW))
+     {
+         if (hwnd == NtUserGetDesktopWindow())

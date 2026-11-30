@@ -1,6 +1,6 @@
 # Felix-Proton 工作分类与文档目录
 
-更新于2026-11-19。按工作领域回看和接续，保留原源码/文档路径。本次整理不安装运行器或更改使用配置。
+更新于2026-11-30。按工作领域回看和接续，保留原源码/文档路径。本次整理不安装运行器或更改使用配置。
 
 ## 按领域查找
 
@@ -10,6 +10,7 @@
 | 网络与Steam/UU集成 | [实现逻辑](IMPLEMENTATION.md)：共享网络、原图标接入、CM连接保护；[诊断/回退](DIAGNOSTICS.md) | [native-ux](../src/native-ux/README.md) · [测试](TESTING.md) |
 | UI兼容与桌面显示 | [UI工作总览与下一步](UI_COMPATIBILITY.md)：透明像素、外框、宿主效果和按应用适配 | [0067报告](../../fixes/0067-argb-other-process/README.md) · [自有样本](../../tests/argb_client_fixture/README.md) |
 | UI窗口输入/移动/状态 | [此前问题链与通用解决方案](UI_WINDOW_COMPATIBILITY.md)：白带、最大化下拖及贴边拖出用户复测通过 | [0068输入](../../fixes/0068-composed-alpha-input/README.md) · [0069移动](../../fixes/0069-native-maximized-move/README.md) · [0070状态](../../fixes/0070-profiled-layered-csd/README.md) · [SHA清单](UI_WINDOW_SOURCE_MANIFEST.json) |
+| 窗口拖拽缩放/同步 | [Wine X11 同步修复](WINE_X11_SYNC_RESIZE.md)：黑带根因、四代方案试错与 Valve 构建 A/B | [构建补丁 0071](../../../patches/wine/) · [工作区与工具](../src/wine-x11-sync/README.md) |
 | 安装、打包与发行 | [从零流程](FROM_ZERO.md) · [实际安装说明](../packaging/fromzero/INSTALL.md) | [安装验收](SETUP_TEST_RESULTS.md) · [现有发行](https://github.com/liyaomeng202114981-ops/Felix-Proton/releases) |
 | 工具与入口管理 | [Felix配对工具](../src/pairing-tool/README.md)：一次配对、原图标、配置持久化与恢复 | [工具测试](../src/pairing-tool/TEST_RESULTS.md) · [发行说明](../src/pairing-tool/RELEASE_NOTES.md) |
 | Ubuntu 直播伴侣 | [直连开播与实测总览](STREAMING_COMPATIBILITY.md) | [画面与声音](streaming/AUDIO_VIDEO.md) · [原图标重开](streaming/STARTUP_RECOVERY.md) · [代理与 DNS](streaming/PROXY_DNS.md) |

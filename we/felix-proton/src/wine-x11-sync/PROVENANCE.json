@@ -1,0 +1,119 @@
+{
+  "source_baseline": "on-machine we-proton-ge11-11-31-desktop-netfix2 Wine tree at /home/lym/felix-test/winesrc2/wine; build-info records Valve wine c53678ab22a85f0fad3588dd34f0452a463bd015 and wine-staging 6cc805ea57132eeaf44764e9213823c9b8d0d300. The tree is not a git checkout and the local wine-source.bundle does not contain that commit, so baseline identity rests on the on-machine build-info provenance, not on a commit-verified diff.",
+  "upstream_reference": "wine-11.0 upstream tarball, used for the first implementation and for the runtime A/B build at ~/wine-sync (winex11-sync-request.patch in the DSH workspace).",
+  "patch": {
+    "0001-net-wm-sync-request.patch": {
+      "sha256": "c1ecdae003786c01746527fad98fdeff6436b9197f3bab0f597d37aa44af221d",
+      "bytes": 13601,
+      "hunks": 11,
+      "files": 4,
+      "applies_cleanly": "patch -p1 --dry-run against the four unmodified baseline files: APPLY_RC 0",
+      "built": "make -C dlls/winex11.drv -j4 in /tmp/fp/build, exit 0, winex11.so 3483608 bytes (0001 only)"
+    },
+    "0002-desktop-compat-default.patch": {
+      "sha256": "043ebb2e4dfc1f8244ef10579dd56f087b5196bb6171bf19136ba121a4a54d6d",
+      "bytes": 901,
+      "hunks": 1,
+      "files": 1,
+      "applies_cleanly": "patch -p1 after 0001 on the baseline window.c: CHAIN_OK; result cmp-identical to the built tree",
+      "built": "same /tmp/fp/build after 0002: winex11.so 3483696 bytes md5 2743a41eb32b60666cf378774660e490"
+    }
+  },
+  "source_files": {
+    "dlls/winex11.drv/x11drv.h": {
+      "baseline_sha256": "7ce14ce527461c54f3cb717efbc45e258250eb5964ac1c111c9a2bf244e3d5dd",
+      "patched_sha256": "adb1502d367fbda672d026a8876657c7883f319c094f6562b1985e7fd63480b0"
+    },
+    "dlls/winex11.drv/x11drv_main.c": {
+      "baseline_sha256": "66060af8500108cfcd108f3f283cd12202ce0705783ff83b1c39cf3d029bb1cb",
+      "patched_sha256": "442ee358d6f55328051043c20a8c2ec86d6f7ef3d1a83e56c3c5916eca735f77"
+    },
+    "dlls/winex11.drv/window.c": {
+      "baseline_sha256": "47446670d795cd59a15eecd3c99c921228a439630adf7dad2174a61f7873afd1",
+      "patched_sha256": "ef637883043b8c7841d8f65f3e92d8eea743f8c01e1aad688a49ba72ba86e118",
+      "patched_sha256_0001_only": "147180452a987dc13426804aca3b0dad267949f1f0b8106a4fd5ae9c9e738c09"
+    },
+    "dlls/winex11.drv/event.c": {
+      "baseline_sha256": "6ba142cc0fb5ce719c50ec8466638162c0836deeb8259c25150716e71b7f211f",
+      "patched_sha256": "3f5409578f791a12a500e5d033648713dd9829588a6a0e9cb4ddc784b881bb63"
+    }
+  },
+  "clean_patch_status": "The patch is a clean delta against the four baseline files above; it was dry-run applied to a fresh copy of those files.",
+  "tested_runtime": "Full out-of-tree build from the Valve c53678ab snapshot at /tmp/fp/build: make -j4 exit 0, wine --version = wine-11.0 (Staging), winex11.so 3483608 bytes md5 b7f7d1636b2c27dd507eb6bb8d31ec05. Runtime A/B on that build (Geany 2.0, uinput absolute pointer, 6 border drags, ~1100 Hz edge probe): black-band frames 260 and 274 with /opt/wine-stable vs 15 and 1 with the patched build. NOT installed into felix-proton-uu-test-0.1.0-test.1 or any prefix; no game/D3D client tested. 0002 rebuild: winex11.so 3483696 bytes md5 2743a41eb32b60666cf378774660e490; with no environment variables Geany gets host decorations, WM_CLASS geany.exe and _NET_WM_SYNC_REQUEST.",
+  "runtime_ab": {
+    "date": "2026-11-30",
+    "old_arm": "WINEPREFIX=~/.wine-test-wl /opt/wine-stable/bin/wine (Geany 2.0, 900x600<->1120x760)",
+    "new_arm": "WINEPREFIX=~/.wine-test /tmp/fp/build/wine (Geany 2.0, 740x600<->960x760 via GTK CSD grip)",
+    "protocol_check": "xprop WM_PROTOCOLS: old has WM_DELETE_WINDOW,_NET_WM_PING,WM_TAKE_FOCUS; new additionally has _NET_WM_SYNC_REQUEST",
+    "metric": "edge_watch.py samples the last 24 px of the right and bottom edges at ~1000-1200 Hz; band frame = >50% of the strip darker than 20; only stable geometry runs (>=8 samples at the same w,h) are counted",
+    "band_frames": {
+      "old": [
+        260,
+        274
+      ],
+      "patched": [
+        15,
+        1
+      ]
+    },
+    "runs": {
+      "old": [
+        28,
+        28
+      ],
+      "patched": [
+        2,
+        1
+      ]
+    },
+    "longest_run_frames": {
+      "old": [
+        18,
+        22
+      ],
+      "patched": [
+        8,
+        1
+      ]
+    },
+    "conclusion": "Sync request is advertised and drives the ack path on the Valve snapshot; black bands drop from 28 runs per test to 0-2, residual 1-8 frames (~1-7 ms) is a race boundary rather than a reproducible band.",
+    "desktop_default": {
+      "date": "2026-11-30",
+      "arm": "same /tmp/fp/build after 0002; no WINE_DESKTOP_COMPAT, no SteamAppId/SteamGameId",
+      "evidence": "frame 0x1406e92, client 0x7e00009 880x683+25+62, WM_CLASS geany.exe, _MOTIF_WM_HINTS 0x7a, WM_PROTOCOLS includes _NET_WM_SYNC_REQUEST",
+      "drag_test": "6 x 220x160 border drags: 22066 samples, 50 right-edge black samples, 37 ms total, 8 ms longest"
+    }
+  },
+  "known_limits": [
+    "X11 graphics driver only; the Wayland driver does not use EWMH sync request.",
+    "x86_64 only in this build.",
+    "XSetErrorHandler is process-global during the fill; upstreaming should use per-connection error trapping.",
+    "30 ms fallback can still release one frame early when an application relayout exceeds it.",
+    "White flash during fast dragging is application repaint and is not addressed by this patch.",
+    "XGetGeometry and XSyncSetCounter are not wrapped in the swallowing error handler; a window destroyed at the same instant could still reach the default X error handler. Not observed in the tested runs.",
+    "Desktop compat is now the default outside Steam; non-Steam games also receive host decorations unless WINE_DESKTOP_COMPAT=0 is set.",
+    "0002 changes the runner's default window policy; it is verified on Geany only, not on the full desktop app matrix."
+  ],
+  "repository_placement": {
+    "work_area": "we/felix-proton/src/wine-x11-sync/",
+    "build_patches": [
+      {
+        "path": "patches/wine/0071-winex11-Implement-EWMH-_NET_WM_SYNC_REQUEST.patch",
+        "sha256": "7812f00da8cd2047d959647b727f0e567e5d993b01e9ffb66c51e41929d08e2f",
+        "bytes": 15068
+      }
+    ],
+    "docs": "we/felix-proton/docs/WINE_X11_SYNC_RESIZE.md",
+    "wine_submodule_pin": "c53678ab22a85f0fad3588dd34f0452a463bd015",
+    "apply_order": [
+      "0071"
+    ],
+    "source_only_patches": [
+      {
+        "path": "we/felix-proton/src/wine-x11-sync/0002-desktop-compat-default.patch",
+        "reason": "Depends on use_desktop_compat(), which exists in the on-machine baseline build tree but is not defined by any of the 36 patches currently in patches/wine. Promoting it to patches/wine/0072 would make a clean protonprep build fail with a does-not-apply error."
+      }
+    ],
+    "note": "Only 0071 is auto-applied by we/build.sh. 0002 stays a source patch until the desktop-compat base function is committed to the patch set."
+  }
+}

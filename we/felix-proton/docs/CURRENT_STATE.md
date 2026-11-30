@@ -1,5 +1,15 @@
 # 当前公开状态
 
+## Wine X11 拖拽缩放同步修复（2026-11-30）
+
+分类：Proton / Wine 底层修复。Geany 对照实验确认，拖动边框时的黑带来自 winex11 未声明 EWMH _NET_WM_SYNC_REQUEST：mutter 改完尺寸立即合成，Wine 窗口默认 background=None，新暴露区域在重绘前显示为黑。补丁 0071 为顶层窗口创建并发布同步计数器，收到 WM 请求后按服务器端几何确认、填新边缘条并立即 ack，另加 30 毫秒兜底；另有源码补丁 0002 把桌面兼容改为默认，非 Steam 窗口保留宿主装饰与真实 WM_CLASS，但它依赖构建树已有的 use_desktop_compat()，未自动加入 patches/wine。
+
+Valve Wine c53678ab 快照上完整编译通过并做了运行时 A/B：同一个 Geany 窗口，旧 Wine 每轮拖拽 28 段黑带，补丁构建降到 0–2 段；右边缘最长黑带从约 184 毫秒降到 1–9 毫秒。SumatraPDF 的黑样本从 35 个（64 毫秒）降到 0。白闪是应用自身先刷白再重排，原生 X11 基线同样存在，与本补丁无关。
+
+补丁尚未装入 felix-proton-uu-test-0.1.0-test.1 运行器；只验证 X11、x86_64 和桌面程序，游戏/D3D 客户端与 32 位前缀未测。若启用源码补丁 0002，非 Steam 启动的游戏也会得到宿主装饰，可用 WINE_DESKTOP_COMPAT=0 回到旧路径；该补丁当前未自动加入构建。
+
+[实现、试错与数据](WINE_X11_SYNC_RESIZE.md) · [工作区与工具](../src/wine-x11-sync/README.md) · [完整报告](../src/wine-x11-sync/WINE-RESIZE-REPORT.md)
+
 ## 退出确认框白底修复与分段计时（2026-11-19）
 
 已归档与日常版逐字节一致的呈现脚本，以及自有 X11 回归测试。隔离 Xvfb 验证了首帧判定、对其他窗口的过滤和不透明度恢复。[源码、接入与隔离复跑](../src/wgc-compat/POPUP_FIRST_PAINT.md)
@@ -52,7 +62,7 @@
 
 [预览版已公开](https://github.com/liyaomeng202114981-ops/Felix-Proton/releases/tag/felix-pairing-v0.1.0-preview.1)，源码标签为 `72bd6e4e`；[发布流程](https://github.com/liyaomeng202114981-ops/Felix-Proton/actions/runs/43607677918) 全部通过。四份附件已独立下载核对，均与本机构建一致；用法及校验方式见工具说明。开发主机现有工具和配对未自动升级或重建。
 
-更新于 2026-11-14（Asia/Shanghai）。本页记录本机结果，异机与全面兼容性仍待验证。
+更新于 2026-11-30（Asia/Shanghai）。本页记录本机结果，异机与全面兼容性仍待验证。
 
 Felix-Proton 在独立仓库的 `main` 分支维护，保留 WE-Proton 的来源、许可和提交历史。现有源码包含 CM 目录代理、就绪通知和性能优化。[从零配置完整流程说明](FROM_ZERO.md)
 

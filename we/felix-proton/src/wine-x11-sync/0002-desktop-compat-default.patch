@@ -1,0 +1,23 @@
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -546,13 +546,16 @@
+  */
+ static BOOL use_desktop_compat(void)
+ {
+-    const char *enabled = getenv( "WINE_DESKTOP_COMPAT" );
++    const char *opt_out = getenv( "WINE_DESKTOP_COMPAT" );
+     const char *app_id = getenv( "SteamAppId" );
+     const char *game_id = getenv( "SteamGameId" );
+ 
+-    return enabled && !strcmp( enabled, "1" )
+-        && (!app_id || !*app_id || !strcmp( app_id, "0" ))
+-        && (!game_id || !*game_id || !strcmp( game_id, "0" ));
++    /* Desktop-first build: host decorations and real window class are the
++     * default outside Steam. Steam titles keep the frameless game path. */
++    if (opt_out && !strcmp( opt_out, "0" )) return FALSE;
++    if (app_id && *app_id && strcmp( app_id, "0" )) return FALSE;
++    if (game_id && *game_id && strcmp( game_id, "0" )) return FALSE;
++    return TRUE;
+ }
+ 
+ 
